@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wetter Erding</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+:root{--bg:#f2f5f4;--ink:#14232b;--mute:#5d6f78;--line:#d3dcdc;
+  --temp:#e0a100;--rain:#1f6feb;--wind:#2e8b6e;--press:#6b5b95;--hum:#2a9db5;--sun:#e0a100}
+@media (prefers-color-scheme:dark){
+  :root{--bg:#101a20;--ink:#e8eeee;--mute:#92a4ac;--line:#25363f;
+  --temp:#f2b922;--rain:#5b9bff;--wind:#4cc29c;--press:#a493d1;--hum:#4fc3dc;--sun:#f2b922}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font-family:"Bricolage Grotesque",system-ui,sans-serif;line-height:1.5}
+main{max-width:860px;margin:0 auto;padding:32px 20px 48px}
+h1{font-size:1rem;font-weight:600;color:var(--mute);margin:0}
+.now{font-size:clamp(4rem,18vw,8rem);font-weight:800;line-height:1;margin:8px 0 4px;letter-spacing:-.04em}
+.now small{font-size:.35em;font-weight:600;color:var(--mute);letter-spacing:0}
+.meta{color:var(--mute);margin:0 0 28px}
+.range{display:flex;gap:8px;margin-bottom:12px}
+.range button{font:inherit;padding:6px 14px;border:1px solid var(--line);border-radius:999px;
+  background:none;color:var(--ink);cursor:pointer}
+.range button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.range button:focus-visible{outline:2px solid var(--rain);outline-offset:2px}
+section{padding:24px 0;border-top:1px solid var(--line)}
+h2{font-size:1.1rem;margin:0 0 12px;font-weight:600}
+.box{position:relative;height:220px}
+footer{color:var(--mute);font-size:.9rem;border-top:1px solid var(--line);padding-top:16px}
+</style>
+</head>
+<body>
+<main>
+  <h1>Erding, aktuell</h1>
+  <p class="now" id="now">–<small>°C</small></p>
+  <p class="meta" id="meta">Daten werden geladen …</p>
+  <div class="range" role="group" aria-label="Zeitraum">
+    <button data-h="24" aria-pressed="false">24 Stunden</button>
+    <button data-h="72" aria-pressed="false">3 Tage</button>
+    <button data-h="168" aria-pressed="true">7 Tage</button>
+  </div>
+  <section><h2>Temperatur (°C)</h2><div class="box"><canvas id="c-temp"></canvas></div></section>
+  <section><h2>Niederschlag (mm pro Stunde)</h2><div class="box"><canvas id="c-rain"></canvas></div></section>
+  <section><h2>Wind (km/h)</h2><div class="box"><canvas id="c-wind"></canvas></div></section>
+  <section><h2>Luftfeuchte (%)</h2><div class="box"><canvas id="c-hum"></canvas></div></section>
+  <section><h2>Sonnenscheindauer (Minuten pro Stunde)</h2><div class="box"><canvas id="c-sun"></canvas></div></section>
+  <section><h2>Luftdruck (hPa)</h2><div class="box"><canvas id="c-press"></canvas></div></section>
+  <footer id="foot"></footer>
+</main>
+<script>
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+let all = [], charts = {};
+const fmt = new Intl.DateTimeFormat("de-DE",{weekday:"short",hour:"2-digit",minute:"2-digit"});
+
+function make(id, type, key, color){
+  charts[id] = new Chart(document.getElementById(id), {
+    type, data:{labels:[],datasets:[{data:[],borderColor:color,backgroundColor:color,
+      borderWidth:2,pointRadius:0,tension:.3,spanGaps:true}]},
+    options:{maintainAspectRatio:false,animation:false,
+      interaction:{mode:"index",intersect:false},
+      plugins:{legend:{display:false}},
+      scales:{x:{ticks:{maxTicksLimit:7,color:css("--mute")},grid:{display:false}},
+              y:{ticks:{color:css("--mute")},grid:{color:css("--line")}}}}
+  });
+  charts[id].key = key;
+}
+function draw(hours){
+  const rows = all.slice(-hours);
+  for (const c of Object.values(charts)){
+    c.data.labels = rows.map(r => fmt.format(new Date(r.timestamp)));
+    c.data.datasets[0].data = rows.map(r => r[c.key]);
+    c.update();
+  }
+}
+async function init(){
+  try{
+    const res = await fetch("data.json?"+Date.now());
+    const d = await res.json();
+    all = d.hours.map(r => ({...r, wind_speed: r.wind_speed}));
+    make("c-temp","line","temperature",css("--temp"));
+    make("c-rain","bar","precipitation",css("--rain"));
+    make("c-wind","line","wind_speed",css("--wind"));
+    make("c-hum","line","relative_humidity",css("--hum"));
+    make("c-sun","bar","sunshine",css("--sun"));
+    make("c-press","line","pressure_msl",css("--press"));
+    const last = [...all].reverse().find(r => r.temperature != null);
+    if(last) document.getElementById("now").innerHTML = last.temperature.toFixed(1).replace(".",",")+"<small>°C</small>";
+    document.getElementById("meta").textContent = last ? "Stand " + fmt.format(new Date(last.timestamp)) + " Uhr" : "";
+    document.getElementById("foot").textContent =
+      "Quelle: Deutscher Wetterdienst (DWD), abgerufen über Bright Sky. Stationen: " +
+      d.stations.join(", ") + ". Letzte Aktualisierung: " + new Date(d.updated).toLocaleString("de-DE") + ".";
+    draw(168);
+  }catch(e){
+    document.getElementById("meta").textContent = "Die Wetterdaten konnten nicht geladen werden. Bitte später erneut versuchen.";
+  }
+}
+document.querySelectorAll(".range button").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll(".range button").forEach(x => x.setAttribute("aria-pressed", x===b));
+  draw(+b.dataset.h);
+}));
+init();
+</script>
+</body>
+</html>

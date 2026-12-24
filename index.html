@@ -50,11 +50,10 @@ footer{color:var(--mute);font-size:.85rem;padding-top:6px}
   <div class="card sun"><div><small>Sonnenschein heute (Prognose)</small><strong id="sun">–</strong></div></div>
 
   <div class="range" role="group" aria-label="Zeitraum der Charts">
+    <button data-m="c" aria-pressed="true">3 Tage zurück, 7 voraus</button>
     <button data-m="24" aria-pressed="false">24 Stunden</button>
-    <button data-m="72" aria-pressed="false">3 Tage</button>
-    <button data-m="168" aria-pressed="true">7 Tage</button>
-    <button data-m="720" aria-pressed="false">30 Tage</button>
-    <button data-m="f" aria-pressed="false">Vorhersage</button>
+    <button data-m="168" aria-pressed="false">7 Tage zurück</button>
+    <button data-m="720" aria-pressed="false">30 Tage zurück</button>
   </div>
   <div class="card chart"><h2>Temperatur (°C)</h2><div class="box"><canvas id="c-temp"></canvas></div></div>
   <div class="card chart"><h2>Niederschlag (mm pro Stunde)</h2><div class="box"><canvas id="c-rain"></canvas></div></div>
@@ -72,34 +71,74 @@ const fmtDay = new Intl.DateTimeFormat("de-DE",{weekday:"short",day:"2-digit",mo
 const fmtWd = new Intl.DateTimeFormat("de-DE",{weekday:"short"});
 const num = (v,d=1) => v==null ? "–" : v.toFixed(d).replace(".",",");
 
+const fmtFull = new Intl.DateTimeFormat("de-DE",{weekday:"short",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});
+const fmtDM = new Intl.DateTimeFormat("de-DE",{day:"2-digit",month:"2-digit"});
+const berlinDay = new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Berlin"});
+
+// x-Position der Grenze vor Index i (bei Balken zwischen zwei Balken)
+function bounds(chart){
+  const x = chart.scales.x, bar = chart.config.type==="bar";
+  const step = chart.data.labels.length>1 ? x.getPixelForValue(1)-x.getPixelForValue(0) : 0;
+  const p0 = x.getPixelForValue(0), off = bar ? step/2 : 0;
+  return i => p0 + i*step - off;
+}
 const dayLines = {
   id:"dayLines",
   beforeDatasetsDraw(chart){
-    const starts = chart.dayStarts || [];
-    if(!starts.length) return;
-    const {ctx, chartArea, scales:{x}} = chart;
-    const off = chart.config.type==="bar" && chart.data.labels.length>1
-      ? (x.getPixelForValue(1)-x.getPixelForValue(0))/2 : 0;
-    ctx.save();
-    ctx.strokeStyle = css("--mute"); ctx.globalAlpha = .35; ctx.lineWidth = 1;
-    starts.forEach(i => {
-      const px = x.getPixelForValue(i) - off;
-      ctx.beginPath(); ctx.moveTo(px, chartArea.top); ctx.lineTo(px, chartArea.bottom); ctx.stroke();
+    const spans = chart.daySpans || [], n = chart.data.labels.length;
+    if(n<2) return;
+    const {ctx, chartArea} = chart, b = bounds(chart);
+    ctx.save(); ctx.lineWidth = 1;
+    ctx.strokeStyle = css("--mute"); ctx.globalAlpha = .35;
+    spans.forEach(sp => { if(sp.s>0){ const px = b(sp.s);
+      ctx.beginPath(); ctx.moveTo(px,chartArea.top); ctx.lineTo(px,chartArea.bottom); ctx.stroke(); }});
+    const ni = chart.nowIdx;
+    if(ni>=0 && ni<n-1){
+      const px = chart.config.type==="bar" ? b(ni+1) : chart.scales.x.getPixelForValue(ni);
+      ctx.strokeStyle = css("--ink"); ctx.globalAlpha = .75; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(px,chartArea.top); ctx.lineTo(px,chartArea.bottom); ctx.stroke();
+      ctx.globalAlpha = 1; ctx.fillStyle = css("--ink"); ctx.font = "600 11px system-ui,sans-serif";
+      ctx.textAlign = "left"; ctx.fillText("Jetzt", px+5, chartArea.top+11);
+    }
+    ctx.restore();
+  },
+  afterDraw(chart){
+    if(!chart.showDays) return;
+    const spans = chart.daySpans || [];
+    if(!spans.length || chart.data.labels.length<2) return;
+    const {ctx, chartArea} = chart, b = bounds(chart);
+    const W = Math.max(...spans.map(sp => b(sp.e)-b(sp.s)));
+    const k = W>=20 ? 1 : Math.ceil(40/Math.max(W,1));
+    ctx.save(); ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+    spans.forEach((sp,j) => {
+      if(j%k) return;
+      const l = Math.max(b(sp.s),chartArea.left), r = Math.min(b(sp.e),chartArea.right);
+      if(r-l < (W>=20 ? 18 : 0)) return;
+      const dt = new Date(sp.date+"T12:00:00"), isToday = sp.date===chart.todayStr;
+      const wd = isToday ? "Heute" : fmtWd.format(dt), dm = fmtDM.format(dt);
+      ctx.fillStyle = isToday ? css("--ink") : css("--mute");
+      ctx.font = (isToday ? "700 " : "400 ") + "12px system-ui,sans-serif";
+      const cx = (l+r)/2, y = chartArea.bottom + 16;
+      if(W>=44){ ctx.fillText(wd,cx,y); ctx.font = "400 11px system-ui,sans-serif"; ctx.fillText(dm,cx,y+14); }
+      else if(W>=20){ ctx.fillText(wd,cx,y); }
+      else { ctx.fillText(dm,cx,y); }
     });
     ctx.restore();
   }
 };
 function make(id, type, key, color){
-  charts[id] = new Chart(document.getElementById(id), {
-    type, plugins:[dayLines], data:{labels:[],datasets:[{data:[],borderColor:color,backgroundColor:color,
-      borderWidth:2,pointRadius:0,tension:.3,spanGaps:true}]},
+  const c = charts[id] = new Chart(document.getElementById(id), {
+    type, plugins:[dayLines],
+    data:{labels:[],datasets:[{data:[],borderColor:color,backgroundColor:color,borderWidth:2,pointRadius:0,tension:.3,spanGaps:true,
+      segment:{borderDash: ctx => ctx.p1DataIndex > c.nowIdx ? [5,4] : undefined}}]},
     options:{maintainAspectRatio:false,animation:false,
+      layout:{padding:{bottom:36}},
       interaction:{mode:"index",intersect:false},
       plugins:{legend:{display:false}},
-      scales:{x:{ticks:{maxTicksLimit:6,color:css("--mute")},grid:{display:false}},
+      scales:{x:{ticks:{display:false,maxTicksLimit:6,color:css("--mute")},grid:{display:false}},
               y:{ticks:{color:css("--mute")},grid:{color:css("--line")}}}}
   });
-  charts[id].key = key;
+  c.key = key; c.baseColor = color; c.nowIdx = -1;
 }
 function week(today){
   const days = {};
@@ -121,14 +160,26 @@ function week(today){
 function draw(mode){
   const past = all.filter(r => new Date(r.timestamp) <= nowT);
   const fut = all.filter(r => new Date(r.timestamp) > nowT);
-  const rows = mode==="f" ? fut : past.slice(-mode);
-  const fmt = (mode==="f" || mode>72) ? fmtDay : fmtHour;
-  const starts = rows.map((r,i) => i>0 && r.timestamp.slice(0,10) !== rows[i-1].timestamp.slice(0,10) ? i : -1)
-    .filter(i => i>0);
+  const rows = mode==="c" ? past.slice(-72).concat(fut.slice(0,168)) : past.slice(-mode);
+  const nowIdx = rows.reduce((a,r,i) => new Date(r.timestamp)<=nowT ? i : a, -1);
+  const showDays = mode!==24, today = berlinDay.format(nowT);
+  const spans = [];
+  rows.forEach((r,i) => {
+    const d = r.timestamp.slice(0,10);
+    if(!spans.length || spans[spans.length-1].date!==d){
+      if(spans.length) spans[spans.length-1].e = i;
+      spans.push({s:i, e:rows.length, date:d});
+    }
+  });
+  const fmt = mode===24 ? fmtHour : fmtFull;
   for (const c of Object.values(charts)){
-    c.dayStarts = starts;
+    c.nowIdx = nowIdx; c.daySpans = spans; c.showDays = showDays; c.todayStr = today;
+    const ds = c.data.datasets[0];
     c.data.labels = rows.map(r => fmt.format(new Date(r.timestamp)));
-    c.data.datasets[0].data = rows.map(r => r[c.key]);
+    ds.data = rows.map(r => r[c.key]);
+    if(c.config.type==="bar") ds.backgroundColor = rows.map((r,i) => i>nowIdx ? c.baseColor+"8C" : c.baseColor);
+    c.options.scales.x.ticks.display = !showDays;
+    c.options.layout.padding.bottom = showDays ? 36 : 0;
     c.update();
   }
 }
@@ -159,14 +210,14 @@ async function init(){
     document.getElementById("foot").textContent =
       "Quelle: Deutscher Wetterdienst (DWD), abgerufen über Bright Sky. Die Vorhersage basiert auf DWD-Modelldaten und ist unsicher. Stationen: " +
       d.stations.join(", ") + ". Letzte Aktualisierung: " + nowT.toLocaleString("de-DE") + ".";
-    draw(168);
+    draw("c");
   }catch(e){
     document.getElementById("meta").textContent = "Die Wetterdaten konnten nicht geladen werden. Bitte später erneut versuchen.";
   }
 }
 document.querySelectorAll(".range button").forEach(b => b.addEventListener("click", () => {
   document.querySelectorAll(".range button").forEach(x => x.setAttribute("aria-pressed", x===b));
-  draw(b.dataset.m==="f" ? "f" : +b.dataset.m);
+  draw(b.dataset.m==="c" ? "c" : +b.dataset.m);
 }));
 init();
 </script>

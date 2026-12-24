@@ -7,22 +7,32 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <style>
 :root{--bg:#eef3f7;--card:#fff;--ink:#10212e;--mute:#4a5f6e;--line:#dde6ec;--track:#dde6ec;
-  --temp:#d98f00;--rain:#1a5fd0;--wind:#1f7a5e;--press:#6b5b95;--hum:#1d8aa3;--sun:#d98f00}
+  --temp:#d98f00;--cloud:#6f8aa0;--drop:#1a5fd0;--flake:#3d8fe0;--sunh:#8a5a00;--rain:#1a5fd0;--wind:#1f7a5e;--press:#6b5b95;--hum:#1d8aa3;--sun:#d98f00}
 @media (prefers-color-scheme:dark){
   :root{--bg:#0f1a20;--card:#17262e;--ink:#e8eeee;--mute:#9db0b8;--line:#2a3d47;--track:#2a3d47;
-  --temp:#f2b922;--rain:#7db2ff;--wind:#4cc29c;--press:#a493d1;--hum:#4fc3dc;--sun:#f2b922}}
+  --temp:#f2b922;--cloud:#9db4c6;--drop:#7db2ff;--flake:#8cc4ff;--sunh:#f2b922;--rain:#7db2ff;--wind:#4cc29c;--press:#a493d1;--hum:#4fc3dc;--sun:#f2b922}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.5}
 main{max-width:760px;margin:0 auto;padding:28px 16px 48px;display:flex;flex-direction:column;gap:14px}
 h1{font-size:.95rem;font-weight:600;color:var(--mute);margin:0}
-.now{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 16px;margin:0}
-.now b{font-size:clamp(3.5rem,16vw,5.5rem);font-weight:800;line-height:1;letter-spacing:-.04em}
-.now span{color:var(--mute)}
+.hero{display:flex;align-items:center;gap:16px}
+.hero b{display:block;font-size:clamp(3.2rem,15vw,5rem);font-weight:800;line-height:1;letter-spacing:-.04em}
+#wx{color:var(--mute);font-size:.95rem;margin-top:6px}
+.ic-cloud{fill:var(--cloud)}.ic-sun{fill:#f2a900}
+.ic-sunl{stroke:#f2a900;fill:none;stroke-width:2;stroke-linecap:round}
+.ic-drop{stroke:var(--drop);fill:none;stroke-width:2;stroke-linecap:round}
+.ic-flake{fill:var(--flake)}
+.hr{display:flex;padding-bottom:12px}
+.hc{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px}
+.hc span{font-size:.75rem;color:var(--mute)}
+.legend{color:var(--mute);font-size:.8rem;margin:-4px 0 6px}
+.rs{display:flex;flex-direction:column;text-align:right;font-size:.8rem;line-height:1.3}
+.sn{color:var(--sunh)}
 .meta{color:var(--mute);margin:0;font-size:.95rem}
 .card{background:var(--card);border-radius:16px;padding:6px 16px}
 .card h2{font-size:.85rem;font-weight:600;color:var(--mute);margin:0;padding:10px 0}
-.day{display:grid;grid-template-columns:3.6rem 2.4rem 1fr 2.4rem 4rem;gap:8px;align-items:center;
-  padding:11px 0;border-top:1px solid var(--line);font-size:.95rem}
+.day{display:grid;grid-template-columns:2.9rem 30px 1.7rem 1fr 1.7rem 4.2rem;gap:8px;align-items:center;
+  padding:9px 0;border-top:1px solid var(--line);font-size:.92rem}
 .day .lo{text-align:right;color:var(--mute)}
 .day .rn{text-align:right;color:var(--rain)}
 .bar{height:8px;border-radius:4px;background:var(--track);position:relative}
@@ -43,10 +53,11 @@ footer{color:var(--mute);font-size:.85rem;padding-top:6px}
 <body>
 <main>
   <h1>Erding, jetzt</h1>
-  <p class="now"><b id="now">–</b><span id="wx"></span></p>
+  <div class="hero"><span id="heroIcon"></span><div><b id="now">–</b><div id="wx"></div></div></div>
   <p class="meta" id="meta">Daten werden geladen …</p>
 
-  <div class="card"><h2>Die nächsten 7 Tage</h2><div id="week"></div></div>
+  <div class="card"><h2>Die nächsten Stunden</h2><div class="hr" id="hours"></div></div>
+  <div class="card"><h2>Die nächsten 7 Tage</h2><p class="legend">Regen in mm, Sonne in Stunden</p><div id="week"></div></div>
   <div class="card sun"><div><small>Sonnenschein heute (Prognose)</small><strong id="sun">–</strong></div></div>
 
   <div class="range" role="group" aria-label="Zeitraum der Charts">
@@ -140,22 +151,61 @@ function make(id, type, key, color){
   });
   c.key = key; c.baseColor = color; c.nowIdx = -1;
 }
+const CL = "M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z";
+const KIND_NAME = {sun:"Sonnig",partly:"Heiter bis wolkig",cloud:"Bewölkt",rain:"Regen",snow:"Schnee"};
+function svgIcon(kind,size){
+  const rays = "M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4";
+  const shift = `<path class="ic-cloud" transform="translate(1.8 0) scale(.85)" d="${CL}"/>`;
+  const body = {
+    sun:`<circle class="ic-sun" cx="12" cy="12" r="5"/><path class="ic-sunl" d="${rays}"/>`,
+    cloud:`<path class="ic-cloud" d="${CL}"/>`,
+    rain:shift+`<path class="ic-drop" d="M8 19l-1 3M12 19l-1 3M16 19l-1 3"/>`,
+    snow:shift+`<g class="ic-flake"><circle cx="8" cy="20" r="1.5"/><circle cx="12" cy="20.6" r="1.5"/><circle cx="16" cy="20" r="1.5"/></g>`,
+    partly:`<circle class="ic-sun" cx="8.5" cy="8.5" r="3.6"/><path class="ic-sunl" style="stroke-width:1.8" d="M8.5 2v1.5M2.5 8.5H4M4.3 4.3l1 1M12.7 4.3l-1 1"/><path class="ic-cloud" transform="translate(5.2 6.4) scale(.72)" d="${CL}"/>`
+  }[kind];
+  return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" role="img" aria-label="${KIND_NAME[kind]}">${body}</svg>`;
+}
+// Symbol aus Niederschlag (mm), Temperatur (°C) und Sonne (min pro Stunde) abgeleitet
+function kindHour(p,t,s){
+  p = p||0; s = s||0;
+  if(p>=0.2) return (t!=null && t<=1) ? "snow" : "rain";
+  return s>=40 ? "sun" : s>=10 ? "partly" : "cloud";
+}
+function kindDay(d,rs,hi,rain,sunH){
+  if(rain>=1) return hi<=1.5 ? "snow" : "rain";
+  if(sunH==null) return "cloud";
+  const dt = new Date(d+"T12:00:00"), doy = Math.floor((dt-new Date(dt.getFullYear(),0,0))/864e5);
+  const daylight = 12 + 4.1*Math.sin(2*Math.PI*(doy-80)/365);
+  const share = sunH/daylight;
+  return share>=.6 ? "sun" : share>=.2 ? "partly" : "cloud";
+}
 function week(today){
   const days = {};
   all.forEach(r => { const d = r.timestamp.slice(0,10); if(d >= today) (days[d] ||= []).push(r); });
   const list = Object.entries(days).slice(0,7).map(([d,rs]) => {
     const t = rs.map(r=>r.temperature).filter(v=>v!=null);
-    return {d, lo:Math.min(...t), hi:Math.max(...t), rain:rs.reduce((s,r)=>s+(r.precipitation||0),0)};
+    const hasSun = rs.some(r=>r.sunshine!=null);
+    const sunH = hasSun ? rs.reduce((s,r)=>s+(r.sunshine||0),0)/60 : null;
+    const rain = rs.reduce((s,r)=>s+(r.precipitation||0),0);
+    const hi = Math.max(...t);
+    return {d, lo:Math.min(...t), hi, rain, sunH, kind:kindDay(d,rs,hi,rain,sunH)};
   }).filter(x => isFinite(x.lo));
   if(!list.length) return "";
   const lo = Math.min(...list.map(x=>x.lo)), hi = Math.max(...list.map(x=>x.hi)), span = (hi-lo)||1;
   return list.map(x => {
     const l = (x.lo-lo)/span*100, r = 100-(x.hi-lo)/span*100;
     const name = x.d===today ? "Heute" : fmtWd.format(new Date(x.d+"T12:00:00"));
-    return `<div class="day"><b>${name}</b><span class="lo">${num(x.lo,0)}°</span>
+    return `<div class="day"><b>${name}</b><span style="display:flex;justify-content:center">${svgIcon(x.kind,26)}</span>
+      <span class="lo">${num(x.lo,0)}°</span>
       <div class="bar" aria-hidden="true"><i style="left:${l}%;right:${r}%"></i></div>
-      <span>${num(x.hi,0)}°</span><span class="rn">${num(x.rain)} mm</span></div>`;
+      <span>${num(x.hi,0)}°</span>
+      <span class="rs"><span class="rn">${num(x.rain)} mm</span><span class="sn">${num(x.sunH)} h</span></span></div>`;
   }).join("");
+}
+function hoursHtml(fut){
+  return [0,3,6,9,12].map(i => fut[i]).filter(Boolean).map(r =>
+    `<div class="hc"><span>${+r.timestamp.slice(11,13)} Uhr</span>${svgIcon(kindHour(r.precipitation,r.temperature,r.sunshine),28)}<b>${num(r.temperature,0)}°</b></div>`
+  ).join("");
 }
 function draw(mode){
   const past = all.filter(r => new Date(r.timestamp) <= nowT);
@@ -197,18 +247,22 @@ async function init(){
     const lastHour = [...all].filter(r => new Date(r.timestamp) <= nowT).reverse().find(r => r.temperature != null);
     const cur = d.current && d.current.temperature != null ? d.current : lastHour;
     if(cur){
+      const p = cur.precipitation ?? lastHour?.precipitation, s = cur.sunshine ?? lastHour?.sunshine;
+      const kind = kindHour(p, cur.temperature, s);
+      document.getElementById("heroIcon").innerHTML = svgIcon(kind,60);
       document.getElementById("now").textContent = num(cur.temperature)+"°";
-      const w = cur.wind_speed ?? lastHour?.wind_speed, h = cur.relative_humidity ?? lastHour?.relative_humidity;
-      document.getElementById("wx").textContent = "Wind " + num(w,0) + " km/h, Luftfeuchte " + num(h,0) + " %";
+      const w = cur.wind_speed ?? lastHour?.wind_speed, hu = cur.relative_humidity ?? lastHour?.relative_humidity;
+      document.getElementById("wx").textContent = KIND_NAME[kind] + ", Wind " + num(w,0) + " km/h, Luftfeuchte " + num(hu,0) + " %";
       document.getElementById("meta").textContent = "Stand " + fmtHour.format(new Date(cur.timestamp)) + " Uhr";
     }
+    document.getElementById("hours").innerHTML = hoursHtml(all.filter(r => new Date(r.timestamp) > nowT));
     const today = new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Berlin"}).format(nowT);
     document.getElementById("week").innerHTML = week(today);
     const sunRows = all.filter(r => r.timestamp.slice(0,10)===today && r.sunshine!=null);
     const m = Math.round(sunRows.reduce((s,r)=>s+r.sunshine,0));
     document.getElementById("sun").textContent = !sunRows.length ? "–" : m>0 ? Math.floor(m/60)+" h "+(m%60)+" min" : "keine erwartet";
     document.getElementById("foot").textContent =
-      "Quelle: Deutscher Wetterdienst (DWD), abgerufen über Bright Sky. Die Vorhersage basiert auf DWD-Modelldaten und ist unsicher. Stationen: " +
+      "Quelle: Deutscher Wetterdienst (DWD), abgerufen über Bright Sky. Die Vorhersage basiert auf DWD-Modelldaten und ist unsicher. Die Wettersymbole sind aus Niederschlag, Temperatur und Sonnenschein abgeleitet. Stationen: " +
       d.stations.join(", ") + ". Letzte Aktualisierung: " + nowT.toLocaleString("de-DE") + ".";
     draw("c");
   }catch(e){

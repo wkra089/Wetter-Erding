@@ -22,11 +22,15 @@ h1{font-size:1rem;font-weight:600;color:var(--mute);margin:0}
 .now{font-size:clamp(4rem,18vw,8rem);font-weight:800;line-height:1;margin:8px 0 4px;letter-spacing:-.04em}
 .now small{font-size:.35em;font-weight:600;color:var(--mute);letter-spacing:0}
 .meta{color:var(--mute);margin:0 0 28px}
-.range{display:flex;gap:8px;margin-bottom:12px}
+.range{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
 .range button{font:inherit;padding:6px 14px;border:1px solid var(--line);border-radius:999px;
   background:none;color:var(--ink);cursor:pointer}
 .range button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .range button:focus-visible{outline:2px solid var(--rain);outline-offset:2px}
+#daily{display:none;margin:20px 0 4px}
+.day{display:grid;grid-template-columns:5.5rem 1fr auto;gap:12px;padding:8px 0;border-top:1px solid var(--line)}
+.day b{font-weight:600}
+.day span:last-child{color:var(--rain)}
 section{padding:24px 0;border-top:1px solid var(--line)}
 h2{font-size:1.1rem;margin:0 0 12px;font-weight:600}
 .box{position:relative;height:220px}
@@ -39,10 +43,13 @@ footer{color:var(--mute);font-size:.9rem;border-top:1px solid var(--line);paddin
   <p class="now" id="now">–<small>°C</small></p>
   <p class="meta" id="meta">Daten werden geladen …</p>
   <div class="range" role="group" aria-label="Zeitraum">
-    <button data-h="24" aria-pressed="false">24 Stunden</button>
-    <button data-h="72" aria-pressed="false">3 Tage</button>
-    <button data-h="168" aria-pressed="true">7 Tage</button>
+    <button data-m="24" aria-pressed="false">24 Stunden</button>
+    <button data-m="72" aria-pressed="false">3 Tage</button>
+    <button data-m="168" aria-pressed="true">7 Tage</button>
+    <button data-m="720" aria-pressed="false">30 Tage</button>
+    <button data-m="f" aria-pressed="false">Vorhersage 7 Tage</button>
   </div>
+  <div id="daily"></div>
   <section><h2>Temperatur (°C)</h2><div class="box"><canvas id="c-temp"></canvas></div></section>
   <section><h2>Niederschlag (mm pro Stunde)</h2><div class="box"><canvas id="c-rain"></canvas></div></section>
   <section><h2>Wind (km/h)</h2><div class="box"><canvas id="c-wind"></canvas></div></section>
@@ -53,8 +60,11 @@ footer{color:var(--mute);font-size:.9rem;border-top:1px solid var(--line);paddin
 </main>
 <script>
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-let all = [], charts = {};
-const fmt = new Intl.DateTimeFormat("de-DE",{weekday:"short",hour:"2-digit",minute:"2-digit"});
+let all = [], charts = {}, nowT = new Date();
+const fmtHour = new Intl.DateTimeFormat("de-DE",{weekday:"short",hour:"2-digit",minute:"2-digit"});
+const fmtDay = new Intl.DateTimeFormat("de-DE",{weekday:"short",day:"2-digit",month:"2-digit"});
+const fmtLong = new Intl.DateTimeFormat("de-DE",{weekday:"long",day:"numeric",month:"numeric"});
+const num = (v,d=1) => v==null ? "–" : v.toFixed(d).replace(".",",");
 
 function make(id, type, key, color){
   charts[id] = new Chart(document.getElementById(id), {
@@ -68,31 +78,51 @@ function make(id, type, key, color){
   });
   charts[id].key = key;
 }
-function draw(hours){
-  const rows = all.slice(-hours);
+function daily(rows){
+  const days = {};
+  rows.forEach(r => (days[r.timestamp.slice(0,10)] ||= []).push(r));
+  return Object.entries(days).map(([d,rs]) => {
+    const t = rs.map(r=>r.temperature).filter(v=>v!=null);
+    const rain = rs.reduce((s,r)=>s+(r.precipitation||0),0);
+    return `<div class="day"><b>${fmtLong.format(new Date(d+"T12:00:00"))}</b>
+      <span>${num(Math.min(...t),0)} bis ${num(Math.max(...t),0)} °C</span>
+      <span>${num(rain,1)} mm</span></div>`;
+  }).join("");
+}
+function draw(mode){
+  const past = all.filter(r => new Date(r.timestamp) <= nowT);
+  const fut = all.filter(r => new Date(r.timestamp) > nowT);
+  const rows = mode==="f" ? fut : past.slice(-mode);
+  const fmt = (mode==="f" || mode>72) ? fmtDay : fmtHour;
   for (const c of Object.values(charts)){
     c.data.labels = rows.map(r => fmt.format(new Date(r.timestamp)));
     c.data.datasets[0].data = rows.map(r => r[c.key]);
     c.update();
   }
+  const el = document.getElementById("daily");
+  el.style.display = mode==="f" ? "block" : "none";
+  el.innerHTML = mode==="f" ? daily(fut) : "";
 }
 async function init(){
   try{
     const res = await fetch("data.json?"+Date.now());
     const d = await res.json();
-    all = d.hours.map(r => ({...r, wind_speed: r.wind_speed}));
+    all = d.hours; nowT = new Date(d.updated);
     make("c-temp","line","temperature",css("--temp"));
     make("c-rain","bar","precipitation",css("--rain"));
     make("c-wind","line","wind_speed",css("--wind"));
     make("c-hum","line","relative_humidity",css("--hum"));
     make("c-sun","bar","sunshine",css("--sun"));
     make("c-press","line","pressure_msl",css("--press"));
-    const last = [...all].reverse().find(r => r.temperature != null);
-    if(last) document.getElementById("now").innerHTML = last.temperature.toFixed(1).replace(".",",")+"<small>°C</small>";
-    document.getElementById("meta").textContent = last ? "Stand " + fmt.format(new Date(last.timestamp)) + " Uhr" : "";
+    const last = [...all].filter(r => new Date(r.timestamp) <= nowT)
+      .reverse().find(r => r.temperature != null);
+    if(last){
+      document.getElementById("now").innerHTML = num(last.temperature)+"<small>°C</small>";
+      document.getElementById("meta").textContent = "Stand " + fmtHour.format(new Date(last.timestamp)) + " Uhr";
+    }
     document.getElementById("foot").textContent =
-      "Quelle: Deutscher Wetterdienst (DWD), abgerufen über Bright Sky. Stationen: " +
-      d.stations.join(", ") + ". Letzte Aktualisierung: " + new Date(d.updated).toLocaleString("de-DE") + ".";
+      "Quelle: Deutscher Wetterdienst (DWD), abgerufen über Bright Sky. Die Vorhersage basiert auf DWD-Modelldaten und ist unsicher. Stationen: " +
+      d.stations.join(", ") + ". Letzte Aktualisierung: " + nowT.toLocaleString("de-DE") + ".";
     draw(168);
   }catch(e){
     document.getElementById("meta").textContent = "Die Wetterdaten konnten nicht geladen werden. Bitte später erneut versuchen.";
@@ -100,7 +130,7 @@ async function init(){
 }
 document.querySelectorAll(".range button").forEach(b => b.addEventListener("click", () => {
   document.querySelectorAll(".range button").forEach(x => x.setAttribute("aria-pressed", x===b));
-  draw(+b.dataset.h);
+  draw(b.dataset.m==="f" ? "f" : +b.dataset.m);
 }));
 init();
 </script>

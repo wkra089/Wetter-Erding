@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Wetter Erding</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <style>
 :root{--bg:#eef3f7;--card:#fff;--ink:#10212e;--mute:#4a5f6e;--line:#dde6ec;--track:#dde6ec;
@@ -47,6 +49,13 @@ h1{font-size:.95rem;font-weight:600;color:var(--mute);margin:0}
 .range button:focus-visible{outline:2px solid var(--rain);outline-offset:2px}
 .chart{padding:6px 16px 16px}
 .box{position:relative;height:200px}
+#map{height:320px;border-radius:12px;overflow:hidden;background:var(--track)}
+.rc{display:flex;align-items:center;gap:12px;padding:12px 0 4px}
+#play{min-height:44px;min-width:104px;border:1px solid var(--line);border-radius:12px;background:none;color:var(--ink);font:inherit;cursor:pointer}
+#play:focus-visible,#slider:focus-visible{outline:2px solid var(--rain);outline-offset:2px}
+#slider{flex:1;min-height:44px}
+#rtime{font-weight:600;padding:0 0 4px}
+.radar .legend{margin:0 0 12px}
 footer{color:var(--mute);font-size:.85rem;padding-top:6px}
 </style>
 </head>
@@ -60,6 +69,13 @@ footer{color:var(--mute);font-size:.85rem;padding-top:6px}
   <div class="card"><h2>Die nächsten 7 Tage</h2><p class="legend">Regen in mm, Sonne in Stunden</p><div id="week"></div></div>
   <div class="card sun"><div><small>Sonnenschein heute (Prognose)</small><strong id="sun">–</strong></div></div>
 
+  <div class="card radar"><h2>Wetterradar</h2>
+    <div id="map" role="region" aria-label="Karte mit Regenradar"></div>
+    <div class="rc"><button id="play" type="button">Abspielen</button>
+      <input id="slider" type="range" min="0" max="0" value="0" aria-label="Radarzeit"></div>
+    <div id="rtime"></div>
+    <p class="legend" id="rinfo">Radar des Deutschen Wetterdienstes: Farbige Flächen zeigen die Intensität des Niederschlags (blau und grün schwach, gelb und rot stark). Mit dem Regler geht es bis zu 2 Stunden zurück und 2 Stunden voraus.</p>
+  </div>
   <div class="range" role="group" aria-label="Zeitraum der Charts">
     <button data-m="c" aria-pressed="true">3 Tage zurück, 7 voraus</button>
     <button data-m="24" aria-pressed="false">24 Stunden</button>
@@ -144,8 +160,8 @@ function make(id, type, key, color){
       segment:{borderDash: ctx => ctx.p1DataIndex > c.nowIdx ? [5,4] : undefined}}]},
     options:{maintainAspectRatio:false,animation:false,
       layout:{padding:{bottom:36}},
-      interaction:{mode:"index",intersect:false},
-      plugins:{legend:{display:false}},
+      events:[],
+      plugins:{legend:{display:false},tooltip:{enabled:false}},
       scales:{x:{ticks:{display:false,maxTicksLimit:6,color:css("--mute")},grid:{display:false}},
               y:{ticks:{color:css("--mute")},grid:{color:css("--line")}}}}
   });
@@ -273,7 +289,78 @@ document.querySelectorAll(".range button").forEach(b => b.addEventListener("clic
   document.querySelectorAll(".range button").forEach(x => x.setAttribute("aria-pressed", x===b));
   draw(b.dataset.m==="c" ? "c" : +b.dataset.m);
 }));
+
+// ---------- Wetterradar (DWD) ----------
+const RADAR = {
+  wms:"https://maps.dwd.de/geoserver/dwd/wms",
+  layer:"dwd:Radar_wn-product_1x1km_ger",
+  cap:"https://maps.dwd.de/geoserver/dwd/Radar_wn-product_1x1km_ger/wms?request=GetCapabilities&service=WMS"
+};
+function parseRadarTimes(txt, now){
+  const ws = now-2*3600e3, we = now+2*3600e3, out = [];
+  const m = /<Dimension[^>]*name="time"[^>]*>([^<]+)<\/Dimension>/i.exec(txt);
+  if(!m) return out;
+  m[1].split(",").forEach(part => {
+    part = part.trim(); if(!part) return;
+    if(part.includes("/")){
+      const [a,b,p] = part.split("/"), st = Date.parse(a), en = Date.parse(b);
+      const pm = /PT(?:(\d+)H)?(?:(\d+)M)?/.exec(p||"") || [];
+      const step = ((+pm[1]||0)*60 + (+pm[2]||0) || 5)*60000;
+      let t = st; if(ws>st) t = st + Math.ceil((ws-st)/step)*step;
+      for(; t<=Math.min(en,we); t+=step) out.push(t);
+    } else { const t = Date.parse(part); if(t>=ws && t<=we) out.push(t); }
+  });
+  return out.sort((a,b)=>a-b);
+}
+async function radarTimes(now){
+  try{
+    const res = await fetch(RADAR.cap);
+    const times = parseRadarTimes(await res.text(), now);
+    if(times.length) return {times, fallback:false};
+  }catch(e){}
+  const step = 300000, base = Math.floor(now/step)*step - 15*60000, times = [];
+  for(let t=base-105*60000; t<=base+120*60000; t+=step) times.push(t);
+  return {times, fallback:true};
+}
+async function initRadar(){
+  if(!window.L) return;
+  const E = [48.3066, 11.9066], now = Date.now();
+  const map = L.map("map",{scrollWheelZoom:false,dragging:!L.Browser.mobile}).setView(E,8);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:11,attribution:"© OpenStreetMap-Mitwirkende"}).addTo(map);
+  L.circleMarker(E,{radius:6,color:"#10212e",weight:2,fillColor:"#fff",fillOpacity:1}).addTo(map).bindTooltip("Erding");
+  const {times, fallback} = await radarTimes(now);
+  const slider = document.getElementById("slider"), label = document.getElementById("rtime");
+  const info = document.getElementById("rinfo"), btn = document.getElementById("play");
+  const layers = {}; let cur = -1, timer = null, errs = 0;
+  if(fallback) info.textContent += " Hinweis: Die verfügbaren Radarzeiten konnten nicht abgefragt werden, einzelne Bilder fehlen eventuell.";
+  function ensure(i){
+    if(i<0 || i>=times.length || layers[i]) return;
+    const l = L.tileLayer.wms(RADAR.wms,{layers:RADAR.layer,format:"image/png",transparent:true,version:"1.3.0",
+      time:new Date(times[i]).toISOString(),opacity:0,attribution:"Radar: DWD"});
+    l.on("tileerror",() => { if(++errs===6) info.textContent = "Die Radarbilder sind derzeit nicht erreichbar."; });
+    l.addTo(map); layers[i] = l;
+  }
+  function show(i){
+    ensure(i); ensure(i+1);
+    if(cur>=0 && layers[cur]) layers[cur].setOpacity(0);
+    layers[i].setOpacity(.7); cur = i; slider.value = i;
+    const t = times[i], min = Math.round((t-now)/60000), fc = t>now;
+    const rel = Math.abs(min)<3 ? "jetzt" : min<0 ? "vor "+(-min)+" min" : "in "+min+" min";
+    label.textContent = fmtHour.format(new Date(t)) + " Uhr, " + rel + (fc ? " (Prognose)" : " (Messung)");
+  }
+  function stop(){ clearInterval(timer); timer = null; btn.textContent = "Abspielen"; }
+  slider.max = times.length-1;
+  let start = 0; times.forEach((t,i) => { if(t<=now) start = i; });
+  show(start);
+  slider.addEventListener("input", () => { stop(); show(+slider.value); });
+  btn.addEventListener("click", () => {
+    if(timer){ stop(); return; }
+    btn.textContent = "Pause";
+    timer = setInterval(() => show((cur+1) % times.length), 600);
+  });
+}
 init();
+initRadar();
 </script>
 </body>
 </html>

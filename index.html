@@ -66,9 +66,26 @@ const fmtDay = new Intl.DateTimeFormat("de-DE",{weekday:"short",day:"2-digit",mo
 const fmtLong = new Intl.DateTimeFormat("de-DE",{weekday:"long",day:"numeric",month:"numeric"});
 const num = (v,d=1) => v==null ? "–" : v.toFixed(d).replace(".",",");
 
+const dayLines = {
+  id:"dayLines",
+  beforeDatasetsDraw(chart){
+    const starts = chart.dayStarts || [];
+    if(!starts.length) return;
+    const {ctx, chartArea, scales:{x}} = chart;
+    const off = chart.config.type==="bar" && chart.data.labels.length>1
+      ? (x.getPixelForValue(1)-x.getPixelForValue(0))/2 : 0;
+    ctx.save();
+    ctx.strokeStyle = css("--mute"); ctx.globalAlpha = .35; ctx.lineWidth = 1;
+    starts.forEach(i => {
+      const px = x.getPixelForValue(i) - off;
+      ctx.beginPath(); ctx.moveTo(px, chartArea.top); ctx.lineTo(px, chartArea.bottom); ctx.stroke();
+    });
+    ctx.restore();
+  }
+};
 function make(id, type, key, color){
   charts[id] = new Chart(document.getElementById(id), {
-    type, data:{labels:[],datasets:[{data:[],borderColor:color,backgroundColor:color,
+    type, plugins:[dayLines], data:{labels:[],datasets:[{data:[],borderColor:color,backgroundColor:color,
       borderWidth:2,pointRadius:0,tension:.3,spanGaps:true}]},
     options:{maintainAspectRatio:false,animation:false,
       interaction:{mode:"index",intersect:false},
@@ -94,7 +111,10 @@ function draw(mode){
   const fut = all.filter(r => new Date(r.timestamp) > nowT);
   const rows = mode==="f" ? fut : past.slice(-mode);
   const fmt = (mode==="f" || mode>72) ? fmtDay : fmtHour;
+  const starts = rows.map((r,i) => i>0 && r.timestamp.slice(0,10) !== rows[i-1].timestamp.slice(0,10) ? i : -1)
+    .filter(i => i>0);
   for (const c of Object.values(charts)){
+    c.dayStarts = starts;
     c.data.labels = rows.map(r => fmt.format(new Date(r.timestamp)));
     c.data.datasets[0].data = rows.map(r => r[c.key]);
     c.update();
@@ -114,12 +134,19 @@ async function init(){
     make("c-hum","line","relative_humidity",css("--hum"));
     make("c-sun","bar","sunshine",css("--sun"));
     make("c-press","line","pressure_msl",css("--press"));
-    const last = [...all].filter(r => new Date(r.timestamp) <= nowT)
-      .reverse().find(r => r.temperature != null);
-    if(last){
-      document.getElementById("now").innerHTML = num(last.temperature)+"<small>°C</small>";
-      document.getElementById("meta").textContent = "Stand " + fmtHour.format(new Date(last.timestamp)) + " Uhr";
+    const cur = d.current && d.current.temperature != null ? d.current :
+      [...all].filter(r => new Date(r.timestamp) <= nowT).reverse().find(r => r.temperature != null);
+    if(cur){
+      document.getElementById("now").innerHTML = num(cur.temperature)+"<small>°C</small>";
     }
+    const today = new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Berlin"}).format(nowT);
+    const sunRows = all.filter(r => r.timestamp.slice(0,10)===today && r.sunshine!=null);
+    let meta = cur ? "Stand " + fmtHour.format(new Date(cur.timestamp)) + " Uhr" : "";
+    if(sunRows.length){
+      const m = Math.round(sunRows.reduce((s,r)=>s+r.sunshine,0));
+      meta += "<br>Sonnenschein heute (Prognose): " + (m>0 ? Math.floor(m/60)+" h "+(m%60)+" min" : "keine erwartet");
+    }
+    document.getElementById("meta").innerHTML = meta;
     document.getElementById("foot").textContent =
       "Quelle: Deutscher Wetterdienst (DWD), abgerufen über Bright Sky. Die Vorhersage basiert auf DWD-Modelldaten und ist unsicher. Stationen: " +
       d.stations.join(", ") + ". Letzte Aktualisierung: " + nowT.toLocaleString("de-DE") + ".";

@@ -29,7 +29,28 @@ while day < end:
 keys = ["timestamp", "temperature", "precipitation", "wind_speed",
         "pressure_msl", "relative_humidity", "sunshine"]
 hours = [{k: w.get(k) for k in keys} for _, w in sorted(rows.items())]
+# Aktuelle Messung (aus SYNOP-Meldungen der letzten ~1,5 Stunden)
+current = None
+try:
+    url = f"https://api.brightsky.dev/current_weather?lat={LAT}&lon={LON}&tz=Europe/Berlin"
+    with urllib.request.urlopen(url, timeout=60) as r:
+        cw = json.load(r)
+    w = cw["weather"]
+    current = {
+        "timestamp": w.get("timestamp"),
+        "temperature": w.get("temperature"),
+        "relative_humidity": w.get("relative_humidity"),
+        "pressure_msl": w.get("pressure_msl"),
+        "wind_speed": w.get("wind_speed_60") or w.get("wind_speed_30") or w.get("wind_speed_10"),
+        "precipitation": w.get("precipitation_60"),
+        "sunshine": w.get("sunshine_60"),
+    }
+    stations |= {x.get("station_name") for x in cw.get("sources", [])}
+except Exception as e:
+    print("Aktuelle Messung nicht verfügbar:", e)
+
 data = {
+    "current": current,
     "updated": now.isoformat(timespec="seconds"),
     "stations": sorted(s for s in stations if s),
     "hours": hours,

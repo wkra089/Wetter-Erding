@@ -27,7 +27,8 @@ while day < end:
     day += timedelta(days=STEP)
 
 keys = ["timestamp", "temperature", "precipitation", "wind_speed",
-        "pressure_msl", "relative_humidity", "sunshine"]
+        "pressure_msl", "relative_humidity", "sunshine",
+        "cloud_cover", "condition", "icon", "visibility", "wind_gust_speed"]
 hours = [{k: w.get(k) for k in keys} for _, w in sorted(rows.items())]
 # Aktuelle Messung (aus SYNOP-Meldungen der letzten ~1,5 Stunden)
 current = None
@@ -44,6 +45,11 @@ try:
         "wind_speed": w.get("wind_speed_60") or w.get("wind_speed_30") or w.get("wind_speed_10"),
         "precipitation": w.get("precipitation_60"),
         "sunshine": w.get("sunshine_60"),
+        "cloud_cover": w.get("cloud_cover"),
+        "condition": w.get("condition"),
+        "icon": w.get("icon"),
+        "visibility": w.get("visibility"),
+        "wind_gust_speed": w.get("wind_gust_speed_60") or w.get("wind_gust_speed_30") or w.get("wind_gust_speed_10"),
     }
     stations |= {x.get("station_name") for x in cw.get("sources", [])}
 except Exception as e:

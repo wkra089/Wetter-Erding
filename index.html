@@ -57,6 +57,14 @@ h1{font-size:.95rem;font-weight:600;color:var(--mute);margin:0}
 #slider{flex:1;min-height:44px}
 #rtime{font-weight:600;padding:0 0 4px}
 .radar .legend{margin:0 0 12px}
+.timers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.tm{padding:10px;display:flex;flex-direction:column;gap:8px}
+.tm input{font:inherit;font-size:.85rem;font-weight:600;width:100%;min-height:36px;padding:4px 8px;border:1px solid var(--line);
+  border-radius:8px;background:transparent;color:var(--ink)}
+.tm input:focus-visible,.tm button:focus-visible{outline:2px solid var(--rain);outline-offset:2px}
+.tm .td{font-size:clamp(1.05rem,4.6vw,1.6rem);font-weight:800;font-variant-numeric:tabular-nums;line-height:1.2;min-height:2.4em}
+.tm button{font:inherit;font-size:.9rem;min-height:44px;border:1px solid var(--line);border-radius:10px;background:none;color:var(--ink);cursor:pointer}
+.tm button:disabled{opacity:.45;cursor:default}
 footer{color:var(--mute);font-size:.85rem;padding-top:6px}
 </style>
 </head>
@@ -90,6 +98,7 @@ footer{color:var(--mute);font-size:.85rem;padding-top:6px}
   <div class="card chart"><h2>Wind (km/h)</h2><div class="box"><canvas id="c-wind"></canvas></div></div>
   <div class="card chart"><h2>Luftfeuchte (%)</h2><div class="box"><canvas id="c-hum"></canvas></div></div>
   <div class="card chart"><h2>Luftdruck (hPa)</h2><div class="box"><canvas id="c-press"></canvas></div></div>
+  <div class="timers" id="timers"></div>
   <footer id="foot"></footer>
 </main>
 <script>
@@ -428,8 +437,60 @@ async function initRadar(){
     timer = setInterval(() => show((cur+1) % n), 500);
   });
 }
+
+// ---------- Stoppuhr ----------
+function fmtTimer(ms){
+  const s = Math.floor(ms/1000), d = Math.floor(s/86400), h = Math.floor(s%86400/3600),
+        m = Math.floor(s%3600/60), sec = s%60, p = v => String(v).padStart(2,"0");
+  if(d) return d + (d===1 ? " Tag " : " Tage ") + h + " h";            // Tage und Stunden
+  if(h) return h + " h " + p(m) + " min";                                // Stunden und Minuten
+  if(m) return m + " min " + p(sec) + " s";                              // Minuten und Sekunden
+  return sec + " s";
+}
+function makeTimer(wrap, n){
+  const KEY = "wetterTimer" + n;
+  const el = document.createElement("div"); el.className = "card tm";
+  el.innerHTML = '<input type="text" maxlength="24" placeholder="Timer ' + n + '" aria-label="Name von Timer ' + n + '">' +
+    '<div class="td" role="timer" aria-live="off">0 s</div>' +
+    '<button class="b-start" type="button">Start</button><button class="b-stop" type="button" disabled>Ende</button>' +
+    '<button class="b-reset" type="button" disabled>Reset</button>';
+  wrap.appendChild(el);
+  const nameEl = el.querySelector("input"), disp = el.querySelector(".td"),
+        bs = el.querySelector(".b-start"), bp = el.querySelector(".b-stop"), br = el.querySelector(".b-reset");
+  let acc = 0, t0 = 0, iv = null;
+  const elapsed = () => acc + (iv ? Date.now()-t0 : 0);
+  const render = () => { disp.textContent = fmtTimer(elapsed()); };
+  const ui = () => { bs.disabled = !!iv; bp.disabled = !iv; br.disabled = !iv && acc===0; };
+  const save = () => { try{ localStorage.setItem(KEY, JSON.stringify({name:nameEl.value, acc, t0, running:!!iv})); }catch(e){} };
+  const run = () => { if(!iv) iv = setInterval(render,250); };
+  const halt = () => { clearInterval(iv); iv = null; };
+  function load(){
+    halt(); acc = 0; t0 = 0;
+    try{
+      let raw = localStorage.getItem(KEY);
+      if(!raw && n===1) raw = localStorage.getItem("wetterStoppuhr");   // Stand der früheren Einzel-Stoppuhr übernehmen
+      const s = JSON.parse(raw || "null");
+      if(s){
+        if(typeof s.name==="string" && document.activeElement!==nameEl) nameEl.value = s.name;
+        if(isFinite(s.acc)){ acc = s.acc; if(s.running && isFinite(s.t0)){ t0 = s.t0; run(); } }
+      }
+    }catch(e){}
+    render(); ui();
+  }
+  nameEl.addEventListener("input", save);
+  bs.addEventListener("click", () => { if(iv) return; t0 = Date.now(); run(); save(); render(); ui(); });
+  bp.addEventListener("click", () => { if(!iv) return; acc += Date.now()-t0; halt(); save(); render(); ui(); });
+  br.addEventListener("click", () => { halt(); acc = 0; t0 = 0; save(); render(); ui(); });
+  window.addEventListener("storage", e => { if(e.key===KEY) load(); });   // mehrere Tabs im Gleichlauf
+  load();
+}
+function initTimers(){
+  const wrap = document.getElementById("timers");
+  for(let n=1; n<=3; n++) makeTimer(wrap, n);
+}
 init();
 initRadar();
+initTimers();
 </script>
 </body>
 </html>

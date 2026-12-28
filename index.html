@@ -32,7 +32,7 @@ h1{font-size:.95rem;font-weight:600;color:var(--mute);margin:0}
 .rs{display:flex;flex-direction:column;text-align:right;font-size:.8rem;line-height:1.3}
 .sn{color:var(--sunh)}
 .meta{color:var(--mute);margin:0;font-size:.95rem}
-.card{background:var(--card);border-radius:16px;padding:6px 16px}
+.card{background:var(--card);background:color-mix(in srgb,var(--card) 92%,transparent);border-radius:16px;padding:6px 16px}
 .card h2{font-size:.85rem;font-weight:600;color:var(--mute);margin:0;padding:10px 0}
 .day{display:grid;grid-template-columns:2.9rem 30px 1.7rem 1fr 1.7rem 4.2rem;gap:8px;align-items:center;
   padding:9px 0;border-top:1px solid var(--line);font-size:.92rem}
@@ -68,7 +68,7 @@ h1{font-size:.95rem;font-weight:600;color:var(--mute);margin:0}
 .counters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:start}
 .cnt{padding:10px}
 .cnt-top{min-height:72px;display:flex;flex-direction:column;gap:4px}
-.cnt-logo{width:100%;max-width:132px;height:auto;align-self:flex-start;border-radius:8px}
+.cnt-logo{width:100%;max-width:132px;height:auto;align-self:center;margin:0 auto;border-radius:8px}
 .cnt-name{font-size:.9rem;font-weight:700;margin:0;padding:0;color:var(--ink)}
 .cnt-in{font:inherit;font-size:.9rem;font-weight:700;width:100%;min-height:40px;padding:4px 8px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--ink)}
 .cnt-hint{font-size:.78rem;color:var(--mute)}
@@ -87,10 +87,26 @@ h1{font-size:.95rem;font-weight:600;color:var(--mute);margin:0}
 .bak-btns{display:flex;gap:8px;padding:4px 0 8px}
 .bak-btns button{font:inherit;min-height:44px;flex:1;border:1px solid var(--line);border-radius:10px;background:none;color:var(--ink);cursor:pointer}
 .bak .legend{margin:0 0 8px}
+#fx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
+main{position:relative;z-index:1}
+.fxrow{margin:0;text-align:center}
+.fxrow button{font:inherit;font-size:.85rem;color:var(--mute);background:none;border:0;min-height:44px;padding:0 12px;cursor:pointer;text-decoration:underline}
+.gts-top{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;padding:2px 0 8px}
+.gts-top b{font-size:2rem;font-weight:800;font-variant-numeric:tabular-nums}
+.gts-top span{color:var(--mute);font-size:.95rem}
+.gts-bar{height:8px;border-radius:4px;background:var(--track);overflow:hidden}
+.gts-bar i{display:block;height:100%;background:var(--temp)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;padding:10px 0 4px}
+.chip{font-size:.8rem;padding:4px 10px;border-radius:999px;border:1px solid var(--line);color:var(--mute)}
+.chip.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chip.nx{border-style:dashed;border-color:var(--ink);color:var(--ink)}
+.gts .legend{margin:6px 0}
+.gts{padding-bottom:12px}
 footer{color:var(--mute);font-size:.85rem;padding-top:6px}
 </style>
 </head>
 <body>
+<canvas id="fx" aria-hidden="true"></canvas>
 <main>
   <h1>Erding, jetzt</h1>
   <div class="hero"><span id="heroIcon"></span><div><b id="now">–</b><div id="wx"></div></div></div>
@@ -98,6 +114,13 @@ footer{color:var(--mute);font-size:.85rem;padding-top:6px}
 
   <div class="card"><h2>Die nächsten Stunden</h2><div class="hr" id="hours"></div></div>
   <div class="card"><h2>Die nächsten 7 Tage</h2><p class="legend">Regen in mm, Sonne in Stunden</p><div id="week"></div></div>
+  <div class="card gts"><h2>Trachtindikator (Grünlandtemperatursumme)</h2>
+    <div class="gts-top"><b id="gts-v">–</b><span id="gts-phase"></span></div>
+    <div class="gts-bar" aria-hidden="true"><i id="gts-fill" style="width:0"></i></div>
+    <div class="chips" id="gts-chips"></div>
+    <p class="legend" id="gts-next"></p>
+    <p class="legend">Berechnung wie beim DWD: positive Tagesmittel seit 1. Januar, Januar zu 50 %, Februar zu 75 %. Offiziell ist nur die Schwelle von 200 °C (Beginn der Vegetationsperiode). Die übrigen Stufen sind grobe Richtwerte und sollten mit eigenen Beobachtungen abgeglichen werden.</p>
+  </div>
   <div class="card sun"><div><small>Sonnenschein heute (Prognose)</small><strong id="sun">–</strong></div></div>
 
   <div class="card radar"><h2>Wetterradar</h2>
@@ -129,6 +152,7 @@ footer{color:var(--mute);font-size:.85rem;padding-top:6px}
     <p class="legend" id="bak-msg" role="status"></p>
   </details>
   <footer id="foot"></footer>
+  <p class="fxrow"><button id="fx-toggle" type="button">Hintergrundeffekt: an</button></p>
 </main>
 <script>
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -351,6 +375,7 @@ async function init(){
       const row = Object.assign({}, lastHour, Object.fromEntries(Object.entries(cur).filter(([k,v]) => v!=null)));
       const kind = wxHour(row);
       document.getElementById("heroIcon").innerHTML = icon(kind,76);
+      fxStart(fxKind(kind));
       document.getElementById("now").textContent = num(cur.temperature)+"°";
       const w = cur.wind_speed ?? lastHour?.wind_speed, hu = cur.relative_humidity ?? lastHour?.relative_humidity;
       document.getElementById("wx").textContent = LABEL[kind] + ", Wind " + num(w,0) + " km/h, Luftfeuchte " + num(hu,0) + " %";
@@ -362,6 +387,7 @@ async function init(){
     const sunRows = all.filter(r => r.timestamp.slice(0,10)===today && r.sunshine!=null);
     const m = Math.round(sunRows.reduce((s,r)=>s+r.sunshine,0));
     document.getElementById("sun").textContent = !sunRows.length ? "–" : m>0 ? Math.floor(m/60)+" h "+(m%60)+" min" : "keine erwartet";
+    renderGts();
     document.getElementById("foot").textContent =
       "Quelle: Deutscher Wetterdienst (DWD), abgerufen über Bright Sky. Die Vorhersage basiert auf DWD-Modelldaten und ist unsicher. Wettersymbole: roe-dl/weathericons (Wetterstation Wöllsdorf, nichtkommerzielle Nutzung), gewählt nach Bewölkung in Achteln, Niederschlagsart, Nebel und markanten Böen. Stationen: " +
       d.stations.join(", ") + ". Letzte Aktualisierung: " + nowT.toLocaleString("de-DE") + ".";
@@ -604,8 +630,182 @@ function initBackup(){
     }catch(e){ msg.textContent = "Die Datei konnte nicht eingelesen werden: " + e.message; file.value = ""; }
   });
 }
+
+// ---------- Wetterabhängiger Hintergrund ----------
+const FX = {kind:null, parts:[], raf:0, last:0, flash:0, nextFlash:0, on:true, dark:false, rt:0};
+try{ FX.on = localStorage.getItem("wetterFx")!=="0"; }catch(e){}
+function fxKind(name){
+  const night = /night/.test(name);
+  if(name==="thunderstorm") return "storm";
+  if(name==="rain" || name==="freezingrain") return "rain";
+  if(name==="drizzle" || name==="freezingdrizzle") return "drizzle";
+  if(name==="snow" || name==="sleet" || name==="hail" || name==="fog" || name==="wind") return name;
+  if(name==="cloudy" || /^mostly-cloudy/.test(name)) return "cloud";
+  if(/^partly-cloudy/.test(name)) return night ? "night" : "partly";
+  return night ? "night" : "sun";
+}
+function fxInit(kind, W, H){
+  const r = (a,b) => a + Math.random()*(b-a), P = [];
+  const rain = (n,l0,l1,v0,v1) => { for(let i=0;i<n;i++) P.push({t:"r",x:r(0,W),y:r(0,H),l:r(l0,l1),v:r(v0,v1),a:r(.25,.5)}); };
+  const snow = n => { for(let i=0;i<n;i++) P.push({t:"s",x:r(0,W),y:r(0,H),rad:r(1.2,3.4),v:r(.5,1.5),ph:r(0,6.28),a:r(.55,.9)}); };
+  const clouds = (n,sp) => { for(let i=0;i<n;i++) P.push({t:"c",x:r(-200,W),y:r(0,H*.7),s:r(.7,1.6),v:r(.3,.8)*sp,a:r(.6,1)}); };
+  switch(kind){
+    case "rain": rain(90,12,22,10,15); break;
+    case "drizzle": rain(45,6,10,6,9); break;
+    case "storm": rain(140,14,24,13,18); clouds(5,1.5); break;
+    case "snow": snow(80); break;
+    case "sleet": rain(30,8,14,8,11); snow(40); break;
+    case "hail": for(let i=0;i<50;i++) P.push({t:"h",x:r(0,W),y:r(0,H),rad:r(1.5,2.8),v:r(8,12)}); break;
+    case "fog": for(let i=0;i<6;i++) P.push({t:"f",x:r(-200,W),y:r(0,H),w:r(260,480),v:r(.15,.4)}); break;
+    case "cloud": clouds(7,1); break;
+    case "partly": clouds(3,1); break;
+    case "wind": clouds(6,3); for(let i=0;i<14;i++) P.push({t:"w",x:r(0,W),y:r(0,H),l:r(40,110)}); break;
+    case "night": for(let i=0;i<45;i++) P.push({t:"*",x:r(0,W),y:r(0,H*.8),rad:r(.6,1.6),ph:r(0,6.28)}); break;
+  }
+  return P;
+}
+function fxCloud(ctx, p, dark){
+  const col = dark ? "190,205,225" : "110,135,160", a = (dark ? .09 : .13) * p.a;
+  [[0,0,38],[34,-12,30],[66,0,34],[30,14,28],[-26,10,26]].forEach(([dx,dy,rad]) => {
+    const x = p.x+dx*p.s, y = p.y+dy*p.s, R = rad*p.s, g = ctx.createRadialGradient(x,y,0,x,y,R);
+    g.addColorStop(0,"rgba("+col+","+a+")"); g.addColorStop(1,"rgba("+col+",0)");
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x,y,R,0,6.2832); ctx.fill();
+  });
+}
+function fxDraw(ctx, W, H, t, dt){
+  ctx.clearRect(0,0,W,H);
+  const dark = FX.dark, k = dt/16.67, kind = FX.kind;
+  if(kind==="sun" || kind==="partly"){
+    const pulse = 1 + .06*Math.sin(t/2500), cx = W*.9, cy = H*.04;
+    const g = ctx.createRadialGradient(cx,cy,0,cx,cy,Math.max(W,H)*.75*pulse);
+    g.addColorStop(0,"rgba(255,196,60,"+(dark ? .10 : .26)+")"); g.addColorStop(1,"rgba(255,196,60,0)");
+    ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+  }
+  if(kind==="storm"){ ctx.fillStyle = "rgba(20,30,45,"+(dark ? .15 : .10)+")"; ctx.fillRect(0,0,W,H); }
+  FX.parts.forEach(p => {
+    switch(p.t){
+      case "r":
+        ctx.strokeStyle = dark ? "rgba(150,190,255,"+p.a+")" : "rgba(30,90,200,"+(p.a*.8)+")"; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(p.x,p.y); ctx.lineTo(p.x-p.l*.2,p.y+p.l); ctx.stroke();
+        p.y += p.v*k; p.x -= p.v*.2*k;
+        if(p.y>H){ p.y = -p.l; p.x = Math.random()*W; } if(p.x<-20) p.x = W+10;
+        break;
+      case "s":
+        ctx.fillStyle = dark ? "rgba(255,255,255,"+p.a+")" : "rgba(110,140,170,"+(p.a*.8)+")";
+        ctx.beginPath(); ctx.arc(p.x,p.y,p.rad,0,6.2832); ctx.fill();
+        p.y += p.v*k; p.x += Math.sin(t/900+p.ph)*.4*k;
+        if(p.y>H+5){ p.y = -5; p.x = Math.random()*W; }
+        break;
+      case "h":
+        ctx.fillStyle = dark ? "rgba(235,242,255,.8)" : "rgba(90,115,145,.7)";
+        ctx.beginPath(); ctx.arc(p.x,p.y,p.rad,0,6.2832); ctx.fill();
+        p.y += p.v*k; p.x -= p.v*.15*k; if(p.y>H+5){ p.y = -5; p.x = Math.random()*W; }
+        break;
+      case "c": fxCloud(ctx,p,dark); p.x += p.v*k; if(p.x>W+120) p.x = -220; break;
+      case "*":
+        ctx.fillStyle = dark ? "rgba(255,255,255,"+(.45+.4*Math.sin(t/700+p.ph))+")" : "rgba(60,80,120,"+(.25+.2*Math.sin(t/700+p.ph))+")";
+        ctx.beginPath(); ctx.arc(p.x,p.y,p.rad,0,6.2832); ctx.fill();
+        break;
+      case "f": {
+        const g = ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,p.w), c = dark ? "190,205,220" : "130,150,170";
+        g.addColorStop(0,"rgba("+c+","+(dark ? .10 : .18)+")"); g.addColorStop(1,"rgba("+c+",0)");
+        ctx.save(); ctx.translate(0,p.y); ctx.scale(1,.35); ctx.translate(0,-p.y);
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x,p.y,p.w,0,6.2832); ctx.fill(); ctx.restore();
+        p.x += p.v*k; if(p.x>W+p.w) p.x = -p.w; break;
+      }
+      case "w":
+        ctx.strokeStyle = dark ? "rgba(200,215,235,.18)" : "rgba(90,115,145,.2)"; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(p.x,p.y); ctx.lineTo(p.x+p.l,p.y); ctx.stroke();
+        p.x += 12*k; if(p.x>W+20){ p.x = -p.l; p.y = Math.random()*H; }
+        break;
+    }
+  });
+  if(kind==="storm"){
+    if(t>FX.nextFlash){ FX.flash = 1; FX.nextFlash = t+4000+Math.random()*6000; }
+    if(FX.flash>0){ ctx.fillStyle = "rgba(255,255,255,"+(FX.flash*(dark ? .15 : .35))+")"; ctx.fillRect(0,0,W,H); FX.flash -= .08*k; }
+  }
+}
+function fxStart(kind){
+  const m = /fx=(\w+)/.exec(location.hash); if(m) kind = m[1];
+  FX.kind = kind; cancelAnimationFrame(FX.raf);
+  const cv = document.getElementById("fx"); if(!cv || !cv.getContext) return;
+  const ctx = cv.getContext("2d"), dpr = Math.min(window.devicePixelRatio||1, 2), W = innerWidth, H = innerHeight;
+  FX.dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  cv.width = W*dpr; cv.height = H*dpr; ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,W,H);
+  if(!FX.on || !kind) return;
+  FX.parts = fxInit(kind,W,H); FX.nextFlash = performance.now()+2000; FX.last = performance.now();
+  if(matchMedia("(prefers-reduced-motion: reduce)").matches){ fxDraw(ctx,W,H,0,16.7); return; }
+  const frame = ts => {
+    if(!document.hidden){ const dt = Math.min(64, ts-FX.last); if(dt>=32){ FX.last = ts; fxDraw(ctx,W,H,ts,dt); } }
+    FX.raf = requestAnimationFrame(frame);
+  };
+  FX.raf = requestAnimationFrame(frame);
+}
+function initFx(){
+  const b = document.getElementById("fx-toggle");
+  const label = () => { b.textContent = "Hintergrundeffekt: " + (FX.on ? "an" : "aus"); };
+  b.addEventListener("click", () => {
+    FX.on = !FX.on; try{ localStorage.setItem("wetterFx", FX.on ? "1" : "0"); }catch(e){}
+    label(); fxStart(FX.kind);
+  });
+  label();
+  window.addEventListener("resize", () => { clearTimeout(FX.rt); FX.rt = setTimeout(() => fxStart(FX.kind), 300); });
+  try{ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => fxStart(FX.kind)); }catch(e){}
+}
+
+// ---------- Trachtindikator (Grünlandtemperatursumme) ----------
+// Offiziell (DWD) ist nur die Schwelle 200: nachhaltiger Vegetationsbeginn. Alle anderen Werte sind grobe Richtwerte.
+const GTS_PHASEN = [
+  {n:"Hasel, Erle", v:50}, {n:"Salweide", v:150}, {n:"Vegetationsbeginn, Forsythie", v:200},
+  {n:"Süßkirsche, Löwenzahn", v:300}, {n:"Raps", v:400}, {n:"Apfel", v:500}, {n:"Robinie", v:900}, {n:"Linde", v:1500}
+];
+const gtsFac = d => { const m = +d.slice(5,7); return m===1 ? .5 : m===2 ? .75 : 1; };
+const gtsVal = (d,mean) => Math.max(0,mean)*gtsFac(d);
+function gtsCalc(days, hours, today){
+  let sum = 0;
+  Object.entries(days).forEach(([d,m]) => { if(m!=null && d<today) sum += gtsVal(d,m); });
+  const by = {};
+  hours.forEach(r => { if(r.temperature==null) return; const d = r.timestamp.slice(0,10); if(d>=today) (by[d] ||= []).push(r.temperature); });
+  let gts = sum; const fc = [];
+  Object.keys(by).sort().forEach(d => {
+    const a = by[d], mean = a.reduce((x,y)=>x+y)/a.length;
+    if(d===today){ if(a.length>=12) gts += gtsVal(d,mean); }
+    else if(a.length>=18) fc.push({d, add:gtsVal(d,mean)});
+  });
+  return {gts, sum, fc};
+}
+function gtsNextText(c, days, today, month){
+  const next = GTS_PHASEN.find(p => c.gts < p.v);
+  if(month>=10) return "Die Zählung beginnt am 1. Januar neu.";
+  if(!next) return "Alle Stufen erreicht.";
+  let acc = c.gts, hit = null;
+  for(const f of c.fc){ acc += f.add; if(acc>=next.v){ hit = f.d; break; } }
+  const head = "Nächste Stufe: " + next.n + " bei ca. " + next.v + " °C, ";
+  if(hit) return head + "laut Vorhersage ca. am " + fmtDay.format(new Date(hit+"T12:00:00")).replace(/\.$/,"") + ".";
+  const last7 = Object.entries(days).filter(([d,m]) => m!=null && d<today).sort().slice(-7).map(([d,m]) => gtsVal(d,m));
+  const avg = last7.length ? last7.reduce((a,b)=>a+b)/last7.length : 0;
+  if(avg>=.5) return head + "voraussichtlich in ca. " + (c.fc.length+Math.ceil((next.v-acc)/avg)) + " Tagen, falls die Witterung so bleibt.";
+  return head + "in den nächsten 7 Tagen nicht erreicht.";
+}
+async function renderGts(){
+  let g = null;
+  try{ const r = await fetch("gts.json?"+Date.now()); if(r.ok) g = await r.json(); }catch(e){}
+  const today = berlinDay.format(nowT), year = today.slice(0,4), month = +today.slice(5,7);
+  const days = g && String(g.year)===year ? g.days : {};
+  const c = gtsCalc(days, all, today);
+  document.getElementById("gts-v").textContent = Math.round(c.gts) + " °C";
+  document.getElementById("gts-fill").style.width = Math.min(100, c.gts/GTS_PHASEN[GTS_PHASEN.length-1].v*100) + "%";
+  const reached = GTS_PHASEN.filter(p => c.gts>=p.v), next = GTS_PHASEN.find(p => c.gts<p.v);
+  document.getElementById("gts-phase").textContent = month>=10 ? "Trachtsaison " + year + " beendet"
+    : reached.length ? "Aktuell: ab " + reached[reached.length-1].n : "Vegetationsruhe";
+  document.getElementById("gts-chips").innerHTML = GTS_PHASEN.map(p =>
+    '<span class="chip' + (c.gts>=p.v ? " on" : p===next && month<10 ? " nx" : "") + '">' + p.n + " · " + p.v + "</span>").join("");
+  document.getElementById("gts-next").textContent = g ? gtsNextText(c, days, today, month)
+    : "Noch keine Tageswerte vorhanden. Sie entstehen beim nächsten Lauf des Workflows.";
+}
 init();
 initRadar();
+initFx();
 initTimers();
 initCounters();
 initBackup();

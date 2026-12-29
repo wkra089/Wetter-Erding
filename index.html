@@ -126,7 +126,7 @@ footer{color:var(--mute);font-size:.85rem;padding-top:6px}
     <button data-m="168" aria-pressed="false">7 Tage zurück</button>
     <button data-m="720" aria-pressed="false">30 Tage zurück</button>
   </div>
-  <div class="card chart"><h2>Temperatur (°C)</h2><div class="box"><canvas id="c-temp"></canvas></div></div>
+  <div class="card chart"><h2>Temperatur (°C)</h2><p class="legend">Farben zeigen den Temperaturbereich, die dicke blaue Linie markiert 0 °C.</p><div class="box"><canvas id="c-temp"></canvas></div></div>
   <div class="card chart"><h2>Niederschlag (mm pro Stunde)</h2><p class="legend">Zahl oben: Summe pro Tag</p><div class="box"><canvas id="c-rain"></canvas></div></div>
   <div class="card chart"><h2>Sonnenscheindauer (Minuten pro Stunde)</h2><p class="legend">Zahl oben: Summe pro Tag</p><div class="box"><canvas id="c-sun"></canvas></div></div>
   <div class="card chart"><h2>Wind (km/h)</h2><div class="box"><canvas id="c-wind"></canvas></div></div>
@@ -221,11 +221,42 @@ const dayLines = {
     ctx.restore();
   }
 };
+// ---------- Temperaturfarben und Nullgradgrenze ----------
+const TEMP_BANDS = [[-99,-10,"#3b3fb5","#7b80ff"],[-10,-5,"#2f6fdd","#5b95ff"],[-5,0,"#2b92e0","#6cc0ff"],[0,5,"#1f9a80","#3fd0b0"],
+  [5,10,"#5aae3a","#8be05a"],[10,15,"#d9a400","#ffd23a"],[15,20,"#ee8a10","#ffae3a"],[20,25,"#ec5f18","#ff8a4a"],
+  [25,30,"#d93a1f","#ff6a50"],[30,99,"#b0121a","#ff4d5a"]];
+const isDarkTheme = () => matchMedia("(prefers-color-scheme: dark)").matches;
+function tempColor(v){
+  const b = TEMP_BANDS.find(x => v>=x[0] && v<x[1]) || TEMP_BANDS[TEMP_BANDS.length-1];
+  return isDarkTheme() ? b[3] : b[2];
+}
+const tempOverlay = {
+  id:"tempOverlay",
+  beforeDatasetsDraw(chart){
+    const {ctx, chartArea, scales:{y}} = chart, dark = isDarkTheme();
+    ctx.save(); ctx.globalAlpha = dark ? .16 : .11;
+    TEMP_BANDS.forEach(b => {
+      const top = Math.max(chartArea.top, y.getPixelForValue(b[1])), bot = Math.min(chartArea.bottom, y.getPixelForValue(b[0]));
+      if(bot>top){ ctx.fillStyle = dark ? b[3] : b[2]; ctx.fillRect(chartArea.left, top, chartArea.right-chartArea.left, bot-top); }
+    });
+    ctx.restore();
+  },
+  afterDatasetsDraw(chart){
+    const {ctx, chartArea, scales:{y}} = chart, py = y.getPixelForValue(0);
+    if(py<chartArea.top || py>chartArea.bottom) return;
+    const col = isDarkTheme() ? "#9ad0ff" : "#0b4fc2";
+    ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = 2.5; ctx.setLineDash([]);
+    ctx.beginPath(); ctx.moveTo(chartArea.left,py); ctx.lineTo(chartArea.right,py); ctx.stroke();
+    ctx.fillStyle = col; ctx.font = "700 11px system-ui,sans-serif"; ctx.textAlign = "right";
+    ctx.fillText("0 °C", chartArea.right-4, py-5); ctx.restore();
+  }
+};
 function make(id, type, key, color, tot){
   const c = charts[id] = new Chart(document.getElementById(id), {
-    type, plugins:[dayLines],
+    type, plugins: key==="temperature" ? [tempOverlay, dayLines] : [dayLines],
     data:{labels:[],datasets:[{data:[],borderColor:color,backgroundColor:color,borderWidth:2,pointRadius:0,tension:.3,spanGaps:true,
-      segment:{borderDash: ctx => ctx.p1DataIndex > c.nowIdx ? [5,4] : undefined}}]},
+      segment:Object.assign({borderDash: ctx => ctx.p1DataIndex > c.nowIdx ? [5,4] : undefined},
+        key==="temperature" ? {borderColor: ctx => tempColor((ctx.p0.parsed.y+ctx.p1.parsed.y)/2)} : {})}]},
     options:{maintainAspectRatio:false,animation:false,
       layout:{padding:{bottom:36,top:tot?16:0}},
       events:[],
@@ -342,6 +373,7 @@ function draw(mode){
     const ds = c.data.datasets[0];
     c.data.labels = rows.map(r => fmt.format(new Date(r.timestamp)));
     ds.data = rows.map(r => r[c.key]);
+    if(c.key==="temperature"){ const v = ds.data.filter(x => x!=null); c.options.scales.y.suggestedMin = v.length && Math.min(...v)<8 ? 0 : undefined; }
     if(c.config.type==="bar") ds.backgroundColor = rows.map((r,i) => i>nowIdx ? c.baseColor+"8C" : c.baseColor);
     c.options.scales.x.ticks.display = !showDays;
     c.options.layout.padding.bottom = showDays ? 36 : 0;

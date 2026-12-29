@@ -87,12 +87,7 @@ h1{font-size:.95rem;font-weight:600;color:var(--mute);margin:0}
 .bak-btns{display:flex;gap:8px;padding:4px 0 8px}
 .bak-btns button{font:inherit;min-height:44px;flex:1;border:1px solid var(--line);border-radius:10px;background:none;color:var(--ink);cursor:pointer}
 .bak .legend{margin:0 0 8px}
-#fx,#fx2{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
-#fx{z-index:0}
-#fx2{z-index:60}
-main{position:relative;z-index:1}
-.fxrow{margin:0;text-align:center}
-.fxrow button{font:inherit;font-size:.85rem;color:var(--mute);background:none;border:0;min-height:44px;padding:0 12px;cursor:pointer;text-decoration:underline}
+.bak footer{border-top:1px solid var(--line);padding:12px 0 8px}
 .gts-top{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;padding:2px 0 8px}
 .gts-top b{font-size:2rem;font-weight:800;font-variant-numeric:tabular-nums}
 .gts-top span{color:var(--mute);font-size:.95rem}
@@ -108,8 +103,6 @@ footer{color:var(--mute);font-size:.85rem;padding-top:6px}
 </style>
 </head>
 <body>
-<canvas id="fx" aria-hidden="true"></canvas>
-<canvas id="fx2" aria-hidden="true"></canvas>
 <main>
   <h1>Erding, jetzt</h1>
   <div class="hero"><span id="heroIcon"></span><div><b id="now">–</b><div id="wx"></div></div></div>
@@ -141,12 +134,6 @@ footer{color:var(--mute);font-size:.85rem;padding-top:6px}
   <div class="card chart"><h2>Luftdruck (hPa)</h2><div class="box"><canvas id="c-press"></canvas></div></div>
   <div class="timers" id="timers"></div>
   <div class="counters" id="counters"></div>
-  <details class="card bak"><summary>Datensicherung</summary>
-    <p class="legend">Zähler und Timer liegen nur in diesem Browser. Mit einer Sicherungsdatei kannst du sie in einen anderen Browser oder auf ein anderes Gerät übertragen.</p>
-    <div class="bak-btns"><button id="bak-save" type="button">Sichern</button><button id="bak-load" type="button">Wiederherstellen</button></div>
-    <input id="bak-file" type="file" accept=".json,application/json" hidden>
-    <p class="legend" id="bak-msg" role="status"></p>
-  </details>
   <div class="card gts"><h2>Trachtindikator (Grünlandtemperatursumme)</h2>
     <div class="gts-top"><b id="gts-v">–</b><span id="gts-phase"></span></div>
     <div class="gts-bar" aria-hidden="true"><i id="gts-fill" style="width:0"></i></div>
@@ -154,8 +141,13 @@ footer{color:var(--mute);font-size:.85rem;padding-top:6px}
     <p class="legend" id="gts-next"></p>
     <p class="legend">Berechnung wie beim DWD: positive Tagesmittel seit 1. Januar, Januar zu 50 %, Februar zu 75 %. Offiziell ist nur die Schwelle von 200 °C (Beginn der Vegetationsperiode). Die übrigen Stufen sind grobe Richtwerte und sollten mit eigenen Beobachtungen abgeglichen werden.</p>
   </div>
-  <footer id="foot"></footer>
-  <p class="fxrow"><button id="fx-toggle" type="button">Hintergrundeffekt: an</button></p>
+  <details class="card bak"><summary>Datensicherung und Quellen</summary>
+    <p class="legend">Zähler und Timer liegen nur in diesem Browser. Mit einer Sicherungsdatei kannst du sie in einen anderen Browser oder auf ein anderes Gerät übertragen.</p>
+    <div class="bak-btns"><button id="bak-save" type="button">Sichern</button><button id="bak-load" type="button">Wiederherstellen</button></div>
+    <input id="bak-file" type="file" accept=".json,application/json" hidden>
+    <p class="legend" id="bak-msg" role="status"></p>
+    <footer id="foot"></footer>
+  </details>
 </main>
 <script>
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -378,7 +370,6 @@ async function init(){
       const row = Object.assign({}, lastHour, Object.fromEntries(Object.entries(cur).filter(([k,v]) => v!=null)));
       const kind = wxHour(row);
       document.getElementById("heroIcon").innerHTML = icon(kind,76);
-      fxStart(fxKind(kind));
       document.getElementById("now").textContent = num(cur.temperature)+"°";
       const w = cur.wind_speed ?? lastHour?.wind_speed, hu = cur.relative_humidity ?? lastHour?.relative_humidity;
       document.getElementById("wx").textContent = LABEL[kind] + ", Wind " + num(w,0) + " km/h, Luftfeuchte " + num(hu,0) + " %";
@@ -634,146 +625,6 @@ function initBackup(){
   });
 }
 
-// ---------- Wetterabhängiger Hintergrund ----------
-// Hinten (hinter den Karten): Sonne, Mond, Sterne, Wolken, Nebel. Vorne (über der Seite): Regen, Schnee, Hagel, Wind, Blitz.
-const FX = {kind:null, parts:[], raf:0, last:0, flash:0, nextFlash:0, on:true, dark:false, rt:0};
-try{ FX.on = localStorage.getItem("wetterFx")!=="0"; }catch(e){}
-function fxKind(name){
-  const night = /night/.test(name);
-  if(name==="thunderstorm") return "storm";
-  if(name==="rain" || name==="freezingrain") return "rain";
-  if(name==="drizzle" || name==="freezingdrizzle") return "drizzle";
-  if(name==="snow" || name==="sleet" || name==="hail" || name==="fog" || name==="wind") return name;
-  if(name==="cloudy" || /^mostly-cloudy/.test(name)) return "cloud";
-  if(/^partly-cloudy/.test(name)) return night ? "night" : "partly";
-  return night ? "night" : "sun";
-}
-function fxInit(kind, W, H){
-  const r = (a,b) => a + Math.random()*(b-a), P = [];
-  const rain = (n,l0,l1,v0,v1) => { for(let i=0;i<n;i++) P.push({t:"r",x:r(0,W),y:r(0,H),l:r(l0,l1),v:r(v0,v1),a:r(.45,.85)}); };
-  const snow = n => { for(let i=0;i<n;i++){ const z = Math.random(); P.push({t:"s",x:r(0,W),y:r(0,H),rad:1.4+z*3.6,v:.5+z*1.6,ph:r(0,6.28),a:.7+z*.3}); } };
-  const clouds = (n,sp,gray) => { for(let i=0;i<n;i++) P.push({t:"c",x:r(-220,W),y:r(10,Math.min(190,H*.3)),s:r(.9,1.7),v:r(.25,.6)*sp,gray}); };
-  switch(kind){
-    case "sun": P.push({t:"sun"}); break;
-    case "partly": P.push({t:"sun"}); clouds(3,1,false); break;
-    case "cloud": clouds(6,1,true); break;
-    case "rain": rain(110,16,30,11,16); break;
-    case "drizzle": rain(55,8,14,6,9); break;
-    case "storm": clouds(5,1.5,true); rain(170,16,30,14,19); break;
-    case "snow": snow(110); break;
-    case "sleet": rain(35,10,18,9,12); snow(60); break;
-    case "hail": for(let i=0;i<60;i++) P.push({t:"h",x:r(0,W),y:r(0,H),rad:r(2,3.6),v:r(8,12)}); break;
-    case "fog": for(let i=0;i<6;i++) P.push({t:"f",x:r(-200,W),y:r(0,H),w:r(280,520),v:r(.15,.4)}); break;
-    case "wind": clouds(5,3,false); for(let i=0;i<16;i++) P.push({t:"w",x:r(0,W),y:r(0,H),l:r(50,130)}); break;
-    case "night": P.push({t:"moon"}); for(let i=0;i<55;i++) P.push({t:"*",x:r(0,W),y:r(0,H*.8),rad:r(.8,2.2),ph:r(0,6.28)}); break;
-  }
-  return P;
-}
-function fxCloud(ctx, p, dark){
-  const pts = [[0,0,34],[30,-14,28],[60,-2,32],[88,6,24],[24,12,26],[-24,10,22],[56,14,24]];
-  const path = dy => { ctx.beginPath(); pts.forEach(([x,y,R]) => { const cx = p.x+x*p.s, cy = p.y+y*p.s+dy;
-    ctx.moveTo(cx+R*p.s,cy); ctx.arc(cx,cy,R*p.s,0,6.2832); }); };
-  path(5); ctx.fillStyle = dark ? "rgba(0,0,0,.25)" : "rgba(100,125,155,.25)"; ctx.fill();
-  path(0); ctx.fillStyle = dark ? (p.gray ? "rgba(120,138,160,.6)" : "rgba(150,168,190,.55)")
-                                : (p.gray ? "rgba(196,207,221,.97)" : "rgba(255,255,255,.97)"); ctx.fill();
-}
-function fxSun(ctx, W, t){
-  const cx = W-62, cy = 74;
-  let g = ctx.createRadialGradient(cx,cy,10,cx,cy,170);
-  g.addColorStop(0,"rgba(255,200,70,.38)"); g.addColorStop(1,"rgba(255,200,70,0)");
-  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx,cy,170,0,6.2832); ctx.fill();
-  ctx.strokeStyle = "rgba(255,185,35,.95)"; ctx.lineWidth = 3.2; ctx.lineCap = "round";
-  for(let i=0;i<12;i++){
-    const a = i*Math.PI/6 + t/6000, r2 = 58 + 4*Math.sin(t/500+i);
-    ctx.beginPath(); ctx.moveTo(cx+Math.cos(a)*44,cy+Math.sin(a)*44); ctx.lineTo(cx+Math.cos(a)*r2,cy+Math.sin(a)*r2); ctx.stroke();
-  }
-  g = ctx.createRadialGradient(cx-8,cy-8,4,cx,cy,32);
-  g.addColorStop(0,"#ffe27a"); g.addColorStop(1,"#ffb020");
-  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx,cy,32,0,6.2832); ctx.fill();
-}
-function fxMoon(ctx, W, dark){
-  const cx = W-62, cy = 74;
-  ctx.fillStyle = dark ? "rgba(255,244,205,.96)" : "rgba(232,200,110,.97)";
-  ctx.beginPath(); ctx.arc(cx,cy,28,0,6.2832); ctx.fill();
-  ctx.save(); ctx.globalCompositeOperation = "destination-out";
-  ctx.beginPath(); ctx.arc(cx+13,cy-7,24,0,6.2832); ctx.fill(); ctx.restore();
-}
-function fxDraw(B, F, W, H, t, dt){
-  B.clearRect(0,0,W,H); F.clearRect(0,0,W,H);
-  const dark = FX.dark, k = dt/16.67, kind = FX.kind;
-  if(kind==="storm"){ B.fillStyle = "rgba(20,30,45,"+(dark ? .18 : .12)+")"; B.fillRect(0,0,W,H); }
-  FX.parts.forEach(p => {
-    switch(p.t){
-      case "sun": fxSun(B,W,t); break;
-      case "moon": fxMoon(B,W,dark); break;
-      case "c": fxCloud(B,p,dark); p.x += p.v*k; if(p.x>W+120) p.x = -240; break;
-      case "*":
-        B.fillStyle = dark ? "rgba(255,255,255,"+(.6+.4*Math.sin(t/700+p.ph))+")" : "rgba(50,70,115,"+(.45+.3*Math.sin(t/700+p.ph))+")";
-        B.beginPath(); B.arc(p.x,p.y,p.rad,0,6.2832); B.fill(); break;
-      case "f": {
-        const g = B.createRadialGradient(p.x,p.y,0,p.x,p.y,p.w), c = dark ? "190,205,220" : "130,150,170";
-        g.addColorStop(0,"rgba("+c+","+(dark ? .20 : .34)+")"); g.addColorStop(1,"rgba("+c+",0)");
-        B.save(); B.translate(0,p.y); B.scale(1,.35); B.translate(0,-p.y);
-        B.fillStyle = g; B.beginPath(); B.arc(p.x,p.y,p.w,0,6.2832); B.fill(); B.restore();
-        p.x += p.v*k; if(p.x>W+p.w) p.x = -p.w; break;
-      }
-      case "r":
-        F.strokeStyle = dark ? "rgba(175,208,255,"+p.a+")" : "rgba(40,100,210,"+p.a+")"; F.lineWidth = 1.6; F.lineCap = "round";
-        F.beginPath(); F.moveTo(p.x,p.y); F.lineTo(p.x-p.l*.2,p.y+p.l); F.stroke();
-        p.y += p.v*k; p.x -= p.v*.2*k;
-        if(p.y>H){ p.y = -p.l; p.x = Math.random()*W; } if(p.x<-20) p.x = W+10;
-        break;
-      case "s":
-        F.beginPath(); F.arc(p.x,p.y,p.rad,0,6.2832);
-        F.fillStyle = "rgba(255,255,255,"+p.a+")"; F.fill();
-        if(!dark){ F.strokeStyle = "rgba(95,125,160,"+(p.a*.7)+")"; F.lineWidth = 1; F.stroke(); }
-        p.y += p.v*k; p.x += Math.sin(t/900+p.ph)*.5*k;
-        if(p.y>H+6){ p.y = -6; p.x = Math.random()*W; } break;
-      case "h":
-        F.beginPath(); F.arc(p.x,p.y,p.rad,0,6.2832);
-        F.fillStyle = dark ? "rgba(240,246,255,.9)" : "rgba(235,242,252,.95)"; F.fill();
-        F.strokeStyle = dark ? "rgba(150,175,205,.8)" : "rgba(80,105,140,.8)"; F.lineWidth = 1; F.stroke();
-        p.y += p.v*k; p.x -= p.v*.15*k; if(p.y>H+6){ p.y = -6; p.x = Math.random()*W; } break;
-      case "w":
-        F.strokeStyle = dark ? "rgba(210,225,245,.45)" : "rgba(80,105,140,.4)"; F.lineWidth = 1.8; F.lineCap = "round";
-        F.beginPath(); F.moveTo(p.x,p.y); F.lineTo(p.x+p.l,p.y); F.stroke();
-        p.x += 13*k; if(p.x>W+20){ p.x = -p.l; p.y = Math.random()*H; } break;
-    }
-  });
-  if(kind==="storm"){
-    if(t>FX.nextFlash){ FX.flash = 1; FX.nextFlash = t+4000+Math.random()*6000; }
-    if(FX.flash>0){ F.fillStyle = "rgba(255,255,255,"+(FX.flash*(dark ? .18 : .4))+")"; F.fillRect(0,0,W,H); FX.flash -= .08*k; }
-  }
-}
-function fxStart(kind){
-  const m = /fx=(\w+)/.exec(location.hash); if(m) kind = m[1];
-  FX.kind = kind; cancelAnimationFrame(FX.raf);
-  const cb = document.getElementById("fx"), cf = document.getElementById("fx2");
-  if(!cb || !cb.getContext || !cf) return;
-  const B = cb.getContext("2d"), F = cf.getContext("2d"), dpr = Math.min(window.devicePixelRatio||1, 2), W = innerWidth, H = innerHeight;
-  FX.dark = matchMedia("(prefers-color-scheme: dark)").matches;
-  [[cb,B],[cf,F]].forEach(([c,x]) => { c.width = W*dpr; c.height = H*dpr; x.setTransform(dpr,0,0,dpr,0,0); x.clearRect(0,0,W,H); });
-  if(!FX.on || !kind) return;
-  FX.parts = fxInit(kind,W,H); FX.nextFlash = performance.now()+2000; FX.last = performance.now();
-  if(matchMedia("(prefers-reduced-motion: reduce)").matches){ fxDraw(B,F,W,H,0,16.7); return; }
-  const frame = ts => {
-    if(!document.hidden){ const dt = Math.min(64, ts-FX.last); if(dt>=32){ FX.last = ts; fxDraw(B,F,W,H,ts,dt); } }
-    FX.raf = requestAnimationFrame(frame);
-  };
-  FX.raf = requestAnimationFrame(frame);
-}
-function initFx(){
-  const b = document.getElementById("fx-toggle");
-  const label = () => { b.textContent = "Hintergrundeffekt: " + (FX.on ? "an" : "aus"); };
-  b.addEventListener("click", () => {
-    FX.on = !FX.on; try{ localStorage.setItem("wetterFx", FX.on ? "1" : "0"); }catch(e){}
-    label(); fxStart(FX.kind);
-  });
-  label();
-  window.addEventListener("resize", () => { clearTimeout(FX.rt); FX.rt = setTimeout(() => fxStart(FX.kind), 300); });
-  try{ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => fxStart(FX.kind)); }catch(e){}
-}
-
 // ---------- Trachtindikator (Grünlandtemperatursumme) ----------
 // Offiziell (DWD) ist nur die Schwelle 200: nachhaltiger Vegetationsbeginn. Alle anderen Werte sind grobe Richtwerte.
 const GTS_PHASEN = [
@@ -826,7 +677,6 @@ async function renderGts(){
 }
 init();
 initRadar();
-initFx();
 initTimers();
 initCounters();
 initBackup();

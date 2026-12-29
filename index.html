@@ -126,7 +126,7 @@ footer{color:var(--mute);font-size:.85rem;padding-top:6px}
     <button data-m="168" aria-pressed="false">7 Tage zurück</button>
     <button data-m="720" aria-pressed="false">30 Tage zurück</button>
   </div>
-  <div class="card chart"><h2>Temperatur (°C)</h2><p class="legend">Farben zeigen den Temperaturbereich, die dicke blaue Linie markiert 0 °C.</p><div class="box"><canvas id="c-temp"></canvas></div></div>
+  <div class="card chart"><h2>Temperatur (°C)</h2><p class="legend">Farben zeigen den Temperaturbereich, die dünne blaue Linie markiert 0 °C.</p><div class="box"><canvas id="c-temp"></canvas></div></div>
   <div class="card chart"><h2>Niederschlag (mm pro Stunde)</h2><p class="legend">Zahl oben: Summe pro Tag</p><div class="box"><canvas id="c-rain"></canvas></div></div>
   <div class="card chart"><h2>Sonnenscheindauer (Minuten pro Stunde)</h2><p class="legend">Zahl oben: Summe pro Tag</p><div class="box"><canvas id="c-sun"></canvas></div></div>
   <div class="card chart"><h2>Wind (km/h)</h2><div class="box"><canvas id="c-wind"></canvas></div></div>
@@ -228,13 +228,13 @@ const TEMP_BANDS = [[-99,-10,"#3b3fb5","#7b80ff"],[-10,-5,"#2f6fdd","#5b95ff"],[
 const isDarkTheme = () => matchMedia("(prefers-color-scheme: dark)").matches;
 function tempColor(v){
   const b = TEMP_BANDS.find(x => v>=x[0] && v<x[1]) || TEMP_BANDS[TEMP_BANDS.length-1];
-  return isDarkTheme() ? b[3] : b[2];
+  return (isDarkTheme() ? b[3] : b[2]) + "BF";   // 75 % Deckkraft, dezenter
 }
 const tempOverlay = {
   id:"tempOverlay",
   beforeDatasetsDraw(chart){
     const {ctx, chartArea, scales:{y}} = chart, dark = isDarkTheme();
-    ctx.save(); ctx.globalAlpha = dark ? .16 : .11;
+    ctx.save(); ctx.globalAlpha = dark ? .10 : .07;
     TEMP_BANDS.forEach(b => {
       const top = Math.max(chartArea.top, y.getPixelForValue(b[1])), bot = Math.min(chartArea.bottom, y.getPixelForValue(b[0]));
       if(bot>top){ ctx.fillStyle = dark ? b[3] : b[2]; ctx.fillRect(chartArea.left, top, chartArea.right-chartArea.left, bot-top); }
@@ -244,10 +244,10 @@ const tempOverlay = {
   afterDatasetsDraw(chart){
     const {ctx, chartArea, scales:{y}} = chart, py = y.getPixelForValue(0);
     if(py<chartArea.top || py>chartArea.bottom) return;
-    const col = isDarkTheme() ? "#9ad0ff" : "#0b4fc2";
-    ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = 2.5; ctx.setLineDash([]);
+    const col = isDarkTheme() ? "#9ad0ffB3" : "#0b4fc2A6";
+    ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.setLineDash([]);
     ctx.beginPath(); ctx.moveTo(chartArea.left,py); ctx.lineTo(chartArea.right,py); ctx.stroke();
-    ctx.fillStyle = col; ctx.font = "700 11px system-ui,sans-serif"; ctx.textAlign = "right";
+    ctx.fillStyle = col; ctx.font = "600 10px system-ui,sans-serif"; ctx.textAlign = "right";
     ctx.fillText("0 °C", chartArea.right-4, py-5); ctx.restore();
   }
 };
